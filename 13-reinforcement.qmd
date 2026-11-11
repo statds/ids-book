@@ -163,7 +163,14 @@ import matplotlib.pyplot as plt
 from matplotlib_inline.backend_inline import set_matplotlib_formats
 
 set_matplotlib_formats("svg")
+```
 
+The plotting setup requests vector figures. The function below draws each
+mark at its square's center, adds the four grid lines, and hides the
+ordinary plot axes. The dictionary lookup uses a square index as the
+fallback label only when `number_empty=True`.
+
+```{python}
 def draw_board(board, ax, number_empty=False):
     """Draw marks and, optionally, indices on empty squares."""
     for pos, value in enumerate(board):
@@ -331,6 +338,9 @@ With an empty table and `epsilon=0`, all legal actions tie, so this rule
 still behaves as a uniformly random player. As estimates change, the
 explicit exploration probability keeps other actions available during
 training. We will use `epsilon=0` when evaluating the fitted policy.
+Exploration can select a best-valued action too: `epsilon` is the
+probability of using the random-choice rule, not the probability of
+choosing an action with a lower estimate.
 
 ### The Q-Learning Update
 
@@ -362,6 +372,13 @@ transition has no future action value, even if blank squares remain.
 For a nonterminal transition, the maximum makes the target greedy while
 the sampled action may have been exploratory; Q-learning is therefore
 an off-policy method [@watkins1992qlearning].
+
+The code starts the target at the observed reward and adds a future value
+only for an unfinished game. The key identifies the state and action
+being updated, not the resulting board. Reading `old` before assigning
+the new value makes the last line match the update equation directly.
+The next-state estimates are read without changing them; this transition
+updates just one entry.
 
 ```{python}
 def update_q(q, transition, alpha=0.2, gamma=1.0):
@@ -450,6 +467,12 @@ def play_episode(q, opponent, rng, epsilon=0.0, learn=False,
         board = transition["next_board"]
 ```
 
+The final assignment advances the game to the next learner decision.
+The loop cannot run forever when both players make legal moves: every
+transition fills at least one square, and a terminal transition returns
+before another action is requested. Recording and learning are separate
+choices, so inspecting a game need not change the policy.
+
 ### Evaluating a Frozen Policy
 
 The evaluator plays complete games with `epsilon=0` and the default
@@ -504,6 +527,9 @@ model settings and final training length are fixed in advance.
 ```{python}
 q = {}
 train_rng = random.Random(2026)
+n_train = 30_000
+check_every = 2500
+n_monitor = 500
 initial = baseline.copy()
 initial["episodes"] = 0
 history = [initial]
@@ -512,17 +538,20 @@ history = [initial]
 We reuse the baseline evaluation for the zero-training checkpoint. A copy
 lets us add the episode counter without changing the original baseline
 record. The loop then trains one game at a time and stores a new evaluation
-record at each checkpoint.
+record at each checkpoint. The settings `n_train`, `check_every`, and
+`n_monitor` give the training length, checkpoint spacing, and number of
+evaluation games per checkpoint, respectively. The remainder test
+`episode % check_every == 0` selects those checkpoints.
 
 ```{python}
-for episode in range(1, 30_001):
+for episode in range(1, n_train + 1):
     epsilon = max(0.1, 1 - episode / 20_000)
     play_episode(
         q, random_opponent, train_rng, epsilon=epsilon, learn=True,
         alpha=0.2, gamma=1.0
     )
-    if episode % 2500 == 0:
-        scores = evaluate(q, random_opponent, games=500, seed=2027)
+    if episode % check_every == 0:
+        scores = evaluate(q, random_opponent, games=n_monitor, seed=2027)
         scores["episodes"] = episode
         history.append(scores)
 ```
@@ -536,6 +565,7 @@ that its evaluated policy would avoid.
 import pandas as pd
 
 learning_history = pd.DataFrame(history)
+last_scores = learning_history.iloc[-1]
 learning_history[["episodes", "wins", "draws", "losses", "mean_reward"]]
 ```
 
@@ -579,18 +609,24 @@ p
 
 Against the random opponent, the win proportion rises and the loss
 proportion falls substantially in this run. The last monitoring checkpoint
-has 496 wins and four draws in 500 games. Small fluctuations between
+has `{python} int(last_scores["wins"])` wins and
+`{python} int(last_scores["draws"])` draws in
+`{python} int(last_scores["games"])` games. Small fluctuations between
 checkpoints are expected; an increasing win curve is not a guarantee of
 convergence or a proof about every reachable board.
 
-The table stores 7,311 visited state-action pairs across 2,413 decision
-states. It does not combine rotated or reflected boards. Keeping a table
+The table stores `{python} f"{len(q):,}"` visited state-action pairs across
+`{python} f"{len({board for board, action in q}):,}"` decision states.
+It does not combine rotated or reflected boards. Keeping a table
 is feasible for this small game, but the number of states grows rapidly
 in larger problems. Function approximation, including neural networks,
 can share information across states instead of storing every pair.
 
 ```{python}
-{"state_action_pairs": len(q), "decision_states": len({board for board, a in q})}
+{
+    "state_action_pairs": len(q),
+    "decision_states": len({board for board, action in q})
+}
 ```
 
 The classical convergence result for tabular Q-learning requires sufficient
@@ -625,9 +661,7 @@ call it or receive its chosen moves as labels.
 
 ```{python}
 from functools import cache
-```
 
-```{python}
 @cache
 def perfect_value(board, mark):
     """Return the optimal game outcome from crosses' perspective."""
@@ -686,12 +720,38 @@ for agent, table in [("random", {}), ("learned", q)]:
         scores["opponent"] = opponent_name
         rows.append(scores)
 results = pd.DataFrame(rows)
+```
+
+Each row below describes one agent-opponent combination. The random-action
+baseline and the learned table are evaluated under the same rules, with
+learning disabled for both.
+
+```{python}
 results[["agent", "opponent", "games", "wins", "draws", "losses", "mean_reward"]]
 ```
 
-The learned policy wins 1,992 games and draws eight against random play,
-with no observed losses. Against the search opponent, all 2,000 games are
-draws. Its mean rewards are therefore 0.996 and zero, respectively. A draw
+The next two records isolate the learned policy's results for
+interpretation. Each filter selects one row, and `.iloc[0]` returns that
+row as a series. We also reuse the random-opponent record for the interval
+calculation below.
+
+```{python}
+learned_random = results.loc[
+    (results["agent"] == "learned") & (results["opponent"] == "random")
+].iloc[0]
+learned_minimax = results.loc[
+    (results["agent"] == "learned") & (results["opponent"] == "minimax")
+].iloc[0]
+```
+
+The learned policy wins `{python} f"{learned_random['wins']:,}"` games
+and draws `{python} int(learned_random["draws"])` against random play,
+with `{python} int(learned_random["losses"])` observed losses. Against
+the search opponent, it draws
+`{python} f"{learned_minimax['draws']:,}"` of
+`{python} f"{learned_minimax['games']:,}"` games. Its mean rewards are
+`{python} f"{learned_random['mean_reward']:.3f}"` and
+`{python} f"{learned_minimax['mean_reward']:.3f}"`, respectively. A draw
 against perfect play is a successful defensive result, because crosses
 cannot force a win against that opponent from the empty board.
 
@@ -702,8 +762,8 @@ its game-theoretic best moves; it does not explicitly search for mistakes
 in this particular learned table.
 
 A Wilson interval illustrates the simulation uncertainty in a loss
-proportion. For zero losses in 2,000 independent simulated games under a
-fixed policy-opponent combination, the upper endpoint is about 0.0019.
+proportion. It uses the observed number of losses and the number of
+independent evaluation games for a fixed policy-opponent combination.
 This interval conditions on the fitted table; it does not measure
 variation across independent training runs or unfamiliar opponents
 [@statsmodels2026proportion]. The calculation reads the observed counts
@@ -712,15 +772,17 @@ from the results table, so changing the experiment also changes its interval.
 ```{python}
 from statsmodels.stats.proportion import proportion_confint
 
-random_result = results.loc[
-    (results["agent"] == "learned") & (results["opponent"] == "random")
-].iloc[0]
 loss_limits = proportion_confint(
-    random_result["losses"], random_result["games"],
+    learned_random["losses"], learned_random["games"],
     alpha=0.05, method="wilson"
 )
 pd.DataFrame({"lower": [loss_limits[0]], "upper": [loss_limits[1]]})
 ```
+
+With `{python} int(learned_random["losses"])` losses in
+`{python} f"{learned_random['games']:,}"` games, the upper endpoint is
+about `{python} f"{loss_limits[1]:.4f}"`. Even a run with no observed
+losses does not establish that the underlying loss probability is zero.
 
 ## Inspecting a Learned Game
 
@@ -776,7 +838,8 @@ action_values = pd.DataFrame({
 action_values
 ```
 
-Action `2` has the largest estimate, about 0.914, and completes the
+Action `2` has the largest estimate, about
+`{python} f"{values[2]:.3f}"`, and completes the
 winning row shown in @fig-rl-board-rules. The estimate has not reached the
 known terminal return of one because the table has received only a finite
 number of incremental updates at this position. A zero entry can also
