@@ -1141,7 +1141,7 @@ h = \sigma(Wx + b),
 <p><a href="#fig-supervised-deep-network" class="quarto-xref">Figure&nbsp;<span>11.4</span></a> illustrates a feed-forward neural network with two hidden layers. Arrows indicate the direction of information flow from one layer to the next. Each connection carries a learnable weight, and nonlinear activations transform the signals as they propagate forward.</p>
 <div id="cell-fig-supervised-deep-network" class="cell" data-fig-format="svg" data-fig-height="4" data-fig-width="8" data-execution_count="14">
 <div class="cell-output cell-output-display">
-<div id="fig-supervised-deep-network" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="A feed-forward network with an input layer, two hidden layers, and an output layer connected by directed arrows.">
+<div id="fig-supervised-deep-network" class="quarto-float quarto-figure quarto-figure-center anchored" alt="A feed-forward network with an input layer, two hidden layers, and an output layer connected by directed arrows." data-fig-align="center">
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-supervised-deep-network-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <img src="11-supervised_files/figure-html/fig-supervised-deep-network-output-1.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" alt="A feed-forward network with an input layer, two hidden layers, and an output layer connected by directed arrows.">
@@ -1217,7 +1217,7 @@ Note
 <p><a href="#fig-supervised-activation-curves" class="quarto-xref">Figure&nbsp;<span>11.5</span></a> shows the shape of these activation functions. Notice how ReLU sharply truncates negative values while sigmoid and tanh saturate for large magnitudes.</p>
 <div id="cell-fig-supervised-activation-curves" class="cell" data-fig-format="svg" data-fig-height="4" data-fig-width="7" data-execution_count="15">
 <div class="cell-output cell-output-display">
-<div id="fig-supervised-activation-curves" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="Curves showing how sigmoid, tanh, ReLU, and leaky ReLU transform their input scores into activation outputs.">
+<div id="fig-supervised-activation-curves" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Curves showing how sigmoid, tanh, ReLU, and leaky ReLU transform their input scores into activation outputs." data-fig-align="center">
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-supervised-activation-curves-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <img src="11-supervised_files/figure-html/fig-supervised-activation-curves-output-1.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" alt="Curves showing how sigmoid, tanh, ReLU, and leaky ReLU transform their input scores into activation outputs.">
@@ -1280,7 +1280,7 @@ Figure&nbsp;11.5: Activation functions commonly used in neural networks. ReLU is
 <p><a href="#fig-supervised-loss-landscape" class="quarto-xref">Figure&nbsp;<span>11.6</span></a> gives a two-dimensional analogy of gradient descent. In practice, a neural network may contain millions of parameters, meaning the loss function is defined over an extremely high-dimensional space. The contours shown here use a constructed two-parameter function, with a schematic path to illustrate movement across the surface. The true optimization surface is much more complex, with flat regions, sharp valleys, and numerous local minima, but the intuition of moving “downhill” along the loss gradient remains valid.</p>
 <div id="cell-fig-supervised-loss-landscape" class="cell" data-fig-format="svg" data-fig-height="4" data-fig-width="6" data-execution_count="16">
 <div class="cell-output cell-output-display">
-<div id="fig-supervised-loss-landscape" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="Contours of a constructed two-parameter loss surface with an illustrative path from a high-loss starting point toward lower loss.">
+<div id="fig-supervised-loss-landscape" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Contours of a constructed two-parameter loss surface with an illustrative path from a high-loss starting point toward lower loss." data-fig-align="center">
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-supervised-loss-landscape-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <img src="11-supervised_files/figure-html/fig-supervised-loss-landscape-output-1.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" alt="Contours of a constructed two-parameter loss surface with an illustrative path from a high-loss starting point toward lower loss.">
@@ -1302,7 +1302,7 @@ Figure&nbsp;11.6: Conceptual illustration of gradient descent. The optimizer pat
 <p>Adding model complexity (more layers or neurons) can reduce bias while increasing sensitivity to the training sample, as discussed in <a href="10-machine-learning.html" class="quarto-xref"><span>Chapter 10</span></a>. The goal of regularization is to find a balance between these forces. <a href="#fig-supervised-overfitting-illustration" class="quarto-xref">Figure&nbsp;<span>11.7</span></a> provides a schematic view: the wiggly curve fluctuates around a smoother trend. The two curves below are constructed functions, not fitted neural networks or empirical estimates of bias and variance.</p>
 <div id="cell-fig-supervised-overfitting-illustration" class="cell" data-fig-format="svg" data-fig-height="4" data-fig-width="6" data-execution_count="17">
 <div class="cell-output cell-output-display">
-<div id="fig-supervised-overfitting-illustration" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="A constructed wiggly curve and a smoother reference trend illustrate local fluctuations; neither curve is a fitted neural network.">
+<div id="fig-supervised-overfitting-illustration" class="quarto-float quarto-figure quarto-figure-center anchored" alt="A constructed wiggly curve and a smoother reference trend illustrate local fluctuations; neither curve is a fitted neural network." data-fig-align="center">
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-supervised-overfitting-illustration-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <img src="11-supervised_files/figure-html/fig-supervised-overfitting-illustration-output-1.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" alt="A constructed wiggly curve and a smoother reference trend illustrate local fluctuations; neither curve is a fitted neural network.">
@@ -1400,7 +1400,7 @@ L_{\text{total}} = L_{\text{data}} + \lambda \sum_{l}\sum_{i,j} (w_{ij}^{(l)})^2
 <span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>ax.set_title(<span class="ss">f"Two-Moons Classification (Train Acc: </span><span class="sc">{</span>acc_train<span class="sc">:.2f}</span><span class="ss">, Test Acc: </span><span class="sc">{</span>acc_test<span class="sc">:.2f}</span><span class="ss">)"</span>)</span>
 <span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
-<div id="fig-supervised-mlp-training" class="quarto-float quarto-figure quarto-figure-center anchored" data-fig-align="center" alt="Training points from two curved moon-shaped classes overlaid on the nonlinear decision regions learned by a multilayer perceptron.">
+<div id="fig-supervised-mlp-training" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Training points from two curved moon-shaped classes overlaid on the nonlinear decision regions learned by a multilayer perceptron." data-fig-align="center">
 <figure class="quarto-float quarto-float-fig figure">
 <div aria-describedby="fig-supervised-mlp-training-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <img src="11-supervised_files/figure-html/fig-supervised-mlp-training-output-1.svg" class="img-fluid quarto-figure quarto-figure-center figure-img" alt="Training points from two curved moon-shaped classes overlaid on the nonlinear decision regions learned by a multilayer perceptron.">
