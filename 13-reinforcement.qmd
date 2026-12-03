@@ -14,17 +14,17 @@ agent's choices also affect which situations it encounters next
 [@sutton2018reinforcement].
 
 This chapter builds a tic-tac-toe learner in small steps. We implement the
-rules, define one interaction with an opponent, store action values, and
-update them with Q-learning. We then train the agent, evaluate it with
+rules, define an opponent, estimate afterstate values, and update them with
+temporal-difference learning. We then train the agent, evaluate it with
 learning turned off, inspect a complete game, and provide a way to play
 against it. The code uses a Python dictionary for the value table; no
 neural network or additional reinforcement-learning package is needed.
 
 Tic-tac-toe is also an introductory example in Sutton and Barto's book.
-The implementation here uses action-value Q-learning, rather than the
-state-value procedure in their opening example. The small game lets us
-inspect the complete learning process and construct an exact-search
-benchmark [@sutton2018reinforcement; @watkins1992qlearning].
+Their opening example learns values for board positions immediately
+after the learner's move. We use the same idea and trace how the outcome
+of one game can change the estimates for earlier positions
+[@sutton2018reinforcement, sec. 1.5].
 
 
 ## States, Actions, and Rewards
@@ -39,7 +39,8 @@ an action. Empty squares are encoded as $0$, crosses as $1$, and noughts
 as $-1$. The mathematical symbol $X_t$ denotes the entire state at decision
 time $t$; the game mark **X** is just one kind of entry on that board.
 A legal action is the index of an empty square, numbered `0` through `8`
-from left to right and top to bottom.
+from left to right and top to bottom. The **afterstate** is the board
+immediately after crosses makes that move and before noughts replies.
 
 One learning transition includes the learner's move and, if the game
 continues, the opponent's reply. We record it as
@@ -58,16 +59,19 @@ player ends the game, the transition stops immediately.
 | Agent | The player making crosses |
 | State $X_t$ | The nine-square board before its decision |
 | Action $A_t$ | An empty square |
+| Afterstate $S_t^+$ | The board immediately after crosses moves |
 | Environment | The game rules and the opponent's behavior |
 | Reward $Y_{t+1}$ | $+1$ for a win, $-1$ for a loss, and $0$ otherwise |
 | Terminal state | A winning line or a full board with no winner |
 | Episode | One complete game, starting from an empty board |
 
-The reward is zero both for an unfinished interaction and for a draw.
-A separate termination flag distinguishes those cases. A loss caused by
-the opponent's reply belongs to the transition that began with the
-learner's preceding move. Updating before that reply would miss an
-important consequence of the chosen action.
+The immediate reward is observed after each transition, even when the
+game continues. Under our reward rule, an unfinished interaction receives
+a known reward of zero; the final game outcome is still unknown. A draw
+also receives zero, but a separate termination flag distinguishes it
+from an unfinished game. The afterstate representation makes the
+opponent's reply part of what determines the value of the board after
+crosses moves.
 
 ### Policy and Return
 
@@ -86,13 +90,10 @@ learner decisions, so an undiscounted return is finite. With only a final
 nonzero reward, the return is the game's outcome: win, draw, or loss.
 This objective does not favor a faster win over a slower win.
 
-The opponent is part of the environment. During training it chooses each
-legal reply with equal probability. With that fixed, memoryless rule, the
-board at the learner's turn contains the information needed for the next
-transition: previous boards do not supply additional information about
-which reply will be sampled. This is the Markov property in this example.
-If an opponent's behavior depends on unrecorded history, that assumption
-would require reconsideration.
+The return is generally unknown until the game ends, even though each
+immediate reward becomes known as play proceeds. Learning therefore needs
+an estimate of the rewards still to come. For example, a move can receive
+zero now but lead to a position from which the learner often wins.
 
 ## Implementing the Game
 
@@ -208,20 +209,42 @@ fig.tight_layout()
 plt.show()
 ```
 
-### One Environment Transition
+### A Tactical Opponent
 
-The training opponent chooses uniformly from its legal replies. Its
-function accepts the current board and a random-number generator. Later
-we can substitute another opponent without changing the episode loop.
-The argument `rng` is a `random.Random` object, whose `choice` method
-samples one item from a sequence. Passing the opponent function as an
-argument lets the game engine call it whenever noughts must reply.
+The tactical opponent first checks whether noughts can win immediately
+or must block an immediate crosses win. The helper tests each legal
+move by applying it to a copy of the board and checking the outcome.
 
 ```{python}
-def random_opponent(board, rng):
-    """Choose a legal noughts reply uniformly at random."""
-    return rng.choice(legal_actions(board))
+def immediate_win(board, mark):
+    """Return a winning move for mark, or None if there is no such move."""
+    for action in legal_actions(board):
+        if outcome(place(board, action, mark)) == mark:
+            return action
+    return None
 ```
+
+If neither player has an immediate winning move, noughts checks the
+center, then the corners, and then the sides. The tactical rule looks one
+move ahead. We use it to show how a win can emerge over several turns.
+
+Each opponent function accepts a board and a random generator. The
+tactical rule always gives the same reply to the same board, so it leaves
+the generator unused.
+
+```{python}
+def tactical_opponent(board, rng=None):
+    """Take a win, block a win, or follow the fixed square priority."""
+    for mark in (-1, 1):
+        action = immediate_win(board, mark)
+        if action is not None:
+            return action
+    for action in (4, 0, 2, 6, 8, 1, 3, 5, 7):
+        if action in legal_actions(board):
+            return action
+```
+
+### One Environment Transition
 
 The transition function places crosses, checks whether the game ended,
 then obtains and places the opponent's reply if needed. Only after both
@@ -233,6 +256,7 @@ has `reply=None` because the opponent gets no further move.
 |:--|:--|
 | `board` | State $X_t$ before the learner acts |
 | `action` | Chosen action $A_t$ |
+| `afterstate` | Board immediately after crosses moves |
 | `reply` | Opponent's square, or `None` if crosses ended the game |
 | `reward` | Reward $Y_{t+1}$ |
 | `next_board` | Resulting state $X_{t+1}$ |
@@ -241,15 +265,17 @@ has `reply=None` because the opponent gets no further move.
 ```{python}
 def step(board, action, opponent, rng):
     """Play a crosses action and any reply; return the transition record."""
-    next_board = place(board, action, 1)
-    result = outcome(next_board)
+    afterstate = place(board, action, 1)
+    next_board = afterstate
+    result = outcome(afterstate)
     reply = None
     if result is None:
         reply = opponent(next_board, rng)
         next_board = place(next_board, reply, -1)
         result = outcome(next_board)
     return {
-        "board": board, "action": action, "reply": reply,
+        "board": board, "action": action, "afterstate": afterstate,
+        "reply": reply,
         "reward": 0 if result is None else result,
         "next_board": next_board, "done": result is not None
     }
@@ -260,169 +286,205 @@ For the winning position above, the game ends immediately after action
 though the terminal board still has blank squares.
 
 ```{python}
-win_transition = step(win_board, 2, random_opponent, random.Random(2026))
+win_transition = step(
+    win_board, 2, tactical_opponent, random.Random(2026)
+)
 win_transition
 ```
 
-## Learning Action Values
+## Learning Afterstate Values
 
-An action value describes expected return after taking a particular action
-and then following a policy. For policy $\pi$, define
+An afterstate value estimates expected return from a board immediately
+after crosses moves and before noughts replies. For policy $\pi$, the
+value of a given afterstate $s^+$ is
 
 $$
-q_\pi(x,a) = \mathbb{E}_\pi[G_t \mid X_t=x, A_t=a].
+V^+_\pi(s^+) = \mathbb{E}_\pi[G_t \mid S_t^+ = s^+].
 $$
 
-The expectation includes the opponent's random replies and any randomness
-in the learner's later decisions. An optimal action value, denoted
-$q_*(x,a)$, maximizes expected return over the learner's policies for this
-fixed environment. It need not describe optimal play against every
-possible opponent.
+The value includes the opponent's response and the learner's later
+decisions. The learner can compare actions by calculating their resulting
+afterstates and choosing one with a high value. Because a board-and-move
+pair determines its afterstate, the table can share one estimate whenever
+different pairs lead to the same board [@sutton2018reinforcement].
 
-Our estimate is a table $Q(x,a)$, stored in a Python dictionary with
-`(board, action)` keys. Missing entries have value zero. These are value
-estimates, rather than labels supplied by an expert or probabilities that
-must lie between zero and one. With our reward definition they can also
-be negative.
+Our dictionary `values` stores estimates by afterstate board. A missing
+entry starts at zero; this does not mean the position is known to be a
+draw. Terminal afterstates are evaluated exactly from the game rules.
+With rewards $+1$ for a win, $0$ for a draw, and $-1$ for a loss, a
+nonterminal value estimates win probability minus loss probability.
 
-The following helper collects the estimates for legal actions in one
-place. The expression `q.get((board, action), 0.0)` reads an existing
-value or returns zero for a missing key; it does not add that key to
-`q`. A terminal board gives an empty dictionary. Both action selection
-and learning will use this helper so that their action sets agree.
+The helper below returns the exact terminal outcome or the learned
+estimate. It uses zero as the initial value for an unseen afterstate.
 
 ```{python}
-def q_values(q, board):
-    """Return current estimates for this board's legal actions."""
-    return {action: q.get((board, action), 0.0)
-            for action in legal_actions(board)}
+def afterstate_value(values, afterstate):
+    """Return the exact terminal outcome or the learned estimate."""
+    result = outcome(afterstate)
+    if result is not None:
+        return result
+    return values.get(afterstate, 0.0)
 ```
 
-Before training, the winning position's legal actions all have zero
-estimates. The program knows which squares are legal from the rules;
-it has not yet learned their consequences.
+The next helper evaluates each legal move by applying crosses' mark first.
+Its result maps action indices to values of the resulting afterstates.
 
 ```{python}
-q_values({}, win_board)
+def afterstate_values(values, board):
+    """Return afterstate values for all legal crosses moves."""
+    return {
+        action: afterstate_value(values, place(board, action, 1))
+        for action in legal_actions(board)
+    }
+```
+
+On this board, action `2` wins immediately. The program knows that value
+from the rules before training; all other moves use their current estimates.
+
+```{python}
+values_demo = {}
+afterstate_values(values_demo, win_board)
 ```
 
 ### Exploration and Exploitation
 
-Always choosing the current largest estimate exploits the table but may
-neglect actions that were unlucky or never tried. An epsilon-greedy rule
-explores with probability $\epsilon \in [0,1]$: it chooses a uniformly
-random legal action. Otherwise it chooses an action with the largest
-current value. Equal best values are broken randomly, so the initial
-all-zero table does not automatically favor square `0`.
+Always choosing the move with the largest afterstate value can neglect
+untried positions. The epsilon-greedy rule explores with probability
+$\epsilon$: it selects a uniformly random legal square. Otherwise it
+chooses among actions with the largest current values. Random tie
+breaking avoids favoring the first square in the initial table.
 
-The function below reads the table without changing it. Both the random
-choice and the maximization consider legal actions only. Iterating
-over a dictionary gives its keys, so `list(values)` is a list of legal
-square indices. The last two lines find the largest estimate and collect
-all actions tied at that value before choosing among them.
+The function below uses one random generator for exploration and
+tie-breaking. It considers legal actions only and does not modify the
+value table.
 
 ```{python}
-def choose_action(q, board, rng, epsilon=0.0):
-    """Choose an epsilon-greedy action without changing q."""
-    values = q_values(q, board)
-    if not values:
+def choose_action(values, board, rng, epsilon=0.0):
+    """Choose an epsilon-greedy move using afterstate values."""
+    candidates = afterstate_values(values, board)
+    if not candidates:
         raise ValueError("Cannot choose an action after the game has ended.")
     if rng.random() < epsilon:
-        return rng.choice(list(values))
-    best = max(values.values())
-    ties = [action for action, value in values.items() if value == best]
+        return rng.choice(list(candidates))
+    best = max(candidates.values())
+    ties = [action for action, value in candidates.items() if value == best]
     return rng.choice(ties)
 ```
 
-With an empty table and `epsilon=0`, all legal actions tie, so this rule
-still behaves as a uniformly random player. As estimates change, the
-explicit exploration probability keeps other actions available during
-training. We will use `epsilon=0` when evaluating the fitted policy.
-Exploration can select a best-valued action too: `epsilon` is the
-probability of using the random-choice rule, not the probability of
-choosing an action with a lower estimate.
+With an empty table, nonterminal moves have equal initial values, so tie
+breaking makes the first move uniformly random. During training,
+epsilon-greedy exploration keeps lower-valued moves available. Evaluation
+uses `epsilon=0` so the frozen policy chooses a currently best-valued move.
 
-### The Q-Learning Update
+### The Afterstate Update
 
-A sampled transition supplies an immediate reward and a new estimate of
-what may follow. Define its target $Z_t$ by
+After a nonterminal afterstate, the opponent replies. If that reply ends
+the game, we know the return exactly. If play continues, the learner
+makes another move and uses the value of the resulting afterstate to
+estimate the return. In both cases, the update target $T_t$ is
 
 $$
-Z_t =
+T_t =
 \begin{cases}
-Y_{t+1}, & \text{if the game has ended}, \\
-Y_{t+1} + \gamma
-\max_{b \in \mathcal{A}(X_{t+1})} Q(X_{t+1},b),
-& \text{otherwise},
+Y_{t+1}, & \text{if the game ends before the next learner move}, \\
+V^+_\pi(S_{t+1}^+), & \text{otherwise}.
 \end{cases}
 $$
 
-where $\mathcal{A}(x)$ is the set of legal actions in state $x$ and $b$
-indexes a possible next action. Q-learning moves the current estimate
-toward that target:
+With discount factor one and zero reward before termination, the table
+entry $V^+(S_t^+)$ moves a fraction $\alpha$ of the way toward its target.
+The fraction $\alpha$ is the learning rate, and the update is
 
 $$
-Q(X_t,A_t) \leftarrow Q(X_t,A_t)
-+ \alpha\{Z_t-Q(X_t,A_t)\},
+V^+(S_t^+) \leftarrow V^+(S_t^+)
++ \alpha\{T_t - V^+(S_t^+)\}.
 $$
 
-where $\alpha \in (0,1]$ is the learning rate. The difference between the
-target and the old value is the temporal-difference error. A terminal
-transition has no future action value, even if blank squares remain.
-For a nonterminal transition, the maximum makes the target greedy while
-the sampled action may have been exploratory; Q-learning is therefore
-an off-policy method [@watkins1992qlearning].
+The difference between the target and the old value is the
+temporal-difference error. This update bootstraps: it uses one learned
+afterstate value to improve another without searching the full game tree.
 
-The code starts the target at the observed reward and adds a future value
-only for an unfinished game. The key identifies the state and action
-being updated, not the resulting board. Reading `old` before assigning
-the new value makes the last line match the update equation directly.
-The next-state estimates are read without changing them; this transition
-updates just one entry.
+The function below updates one nonterminal afterstate in place. A terminal
+board already has a known value from `outcome`, so it is not stored in the
+table.
 
 ```{python}
-def update_q(q, transition, alpha=0.2, gamma=1.0):
-    """Update one entry of q in place using a transition record."""
-    target = transition["reward"]
-    if not transition["done"]:
-        next_values = q_values(q, transition["next_board"])
-        target += gamma * max(next_values.values())
-    key = (transition["board"], transition["action"])
-    old = q.get(key, 0.0)
-    q[key] = old + alpha * (target - old)
+def update_afterstate(values, afterstate, target, alpha=0.2):
+    """Move one afterstate estimate toward a supplied target."""
+    if outcome(afterstate) is not None:
+        raise ValueError("Terminal afterstate values come from the rules.")
+    old = values.get(afterstate, 0.0)
+    values[afterstate] = old + alpha * (target - old)
 ```
 
-A single winning observation moves a previously zero entry to 0.2 when
-`alpha=0.2`. This checks the terminal branch of the update using a known
-outcome from the game rules. The function changes `q_demo` directly;
-it does not return a replacement dictionary.
+The next legal sequence illustrates how a terminal win can inform earlier
+afterstates. Crosses plays squares `0`, `7`, `6`, and `8`; after each of
+the first three moves, noughts follows the tactical rule.
 
 ```{python}
-q_demo = {}
-update_q(q_demo, win_transition, alpha=0.2, gamma=1.0)
-q_demo[(win_board, 2)]
+demo_actions = (0, 7, 6, 8)
+demo_afterstates = []
+demo_replies = []
+demo_board = EMPTY
+for action in demo_actions:
+    afterstate = place(demo_board, action, 1)
+    demo_afterstates.append(afterstate)
+    if outcome(afterstate) is not None:
+        break
+    reply = tactical_opponent(afterstate)
+    demo_replies.append(reply)
+    demo_board = place(afterstate, reply, -1)
 ```
 
-Earlier decisions can improve without an immediate reward. To isolate
-that arithmetic, suppose an illustrative table already gives the best
-next action a value of 0.8. A preceding action with zero immediate reward
-then has target 0.8 and moves from zero to 0.16. The value 0.8 below is a
-specified illustration, not an estimate from the trained agent.
+Noughts replies at squares `4`, `2`, and `3`. The last three crosses
+moves produce the boards in @fig-rl-td-example. The final move completes
+the bottom row, so its afterstate has a known value of one.
 
 ```{python}
-mid_transition = step(EMPTY, 0, random_opponent, random.Random(2026))
-mid_board = mid_transition["next_board"]
-next_action = legal_actions(mid_board)[0]
-q_demo[(mid_board, next_action)] = 0.8
-update_q(q_demo, mid_transition, alpha=0.2, gamma=1.0)
-round(q_demo[(EMPTY, 0)], 2)
+#| label: fig-rl-td-example
+#| fig-alt: "Three boards show crosses moving at squares 7, 6, and 8. \
+#| The last move completes the bottom row."
+#| fig-cap: "The last three afterstates in the worked game."
+fig, axes = plt.subplots(1, 3, figsize=(8, 2.8))
+for ax, board, action in zip(axes, demo_afterstates[-3:], demo_actions[-3:]):
+    draw_board(board, ax)
+    ax.set_title(f"After crosses plays {action}")
+fig.tight_layout()
+plt.show()
 ```
 
-Repeated interactions allow information about late outcomes to affect
-estimates for earlier choices. That is the credit-assignment problem in
-this example: learning which earlier actions help produce a final win or
-loss. The table update uses the sampled consequence, without searching
-the entire game tree.
+The win supplies the first nonzero update in this example. The estimate
+for the board after square `6` starts at zero and moves one fifth of the
+way toward the terminal value.
+
+```{python}
+values_demo = {}
+terminal_value = afterstate_value(values_demo, demo_afterstates[-1])
+update_afterstate(
+    values_demo, demo_afterstates[-2], terminal_value, alpha=0.2
+)
+round(values_demo[demo_afterstates[-2]], 2)
+```
+
+The estimate is now `0.2`. Suppose a later game again goes from the board
+after square `7` to the board after square `6`. At that point the game
+is still in progress, and the learner uses `0.2` as its target. The
+estimate for the board after square `7` moves one fifth of the way
+toward that target.
+
+```{python}
+update_afterstate(
+    values_demo,
+    demo_afterstates[-3],
+    afterstate_value(values_demo, demo_afterstates[-2]),
+    alpha=0.2
+)
+round(values_demo[demo_afterstates[-3]], 2)
+```
+
+The earlier value becomes `0.04`. In training, the same update is applied
+as the learner encounters transitions. Information about late outcomes
+therefore moves toward earlier decisions over repeated games.
 
 ## From One Game to Training
 
@@ -440,9 +502,8 @@ generator. The remaining options control learning or recording:
 | Option | Role |
 |:--|:--|
 | `epsilon` | Probability of exploring rather than selecting a best estimate |
-| `learn` | Update the table when `True`; leave it fixed when `False` |
+| `learn` | Update afterstate values when `True` |
 | `alpha` | Learning rate $\alpha$ passed to the update |
-| `gamma` | Discount factor $\gamma$ passed to the update |
 | `record` | Save transitions in a list for later inspection |
 
 The function always returns the final reward and a list of recorded
@@ -450,28 +511,42 @@ transitions. When `record=False`, that list is empty. One shared loop keeps
 training, evaluation, and human play subject to exactly the same game rules.
 
 ```{python}
-def play_episode(q, opponent, rng, epsilon=0.0, learn=False,
-                 alpha=0.2, gamma=1.0, record=False):
-    """Play one game; optionally update q or save its transitions."""
+def play_episode(values, opponent, rng, epsilon=0.0, learn=False,
+                 alpha=0.2, record=False):
+    """Play one game; optionally update values or save transitions."""
     board = EMPTY
+    previous_afterstate = None
     trace = []
     while True:
-        action = choose_action(q, board, rng, epsilon=epsilon)
+        action = choose_action(values, board, rng, epsilon=epsilon)
         transition = step(board, action, opponent, rng)
+        afterstate = transition["afterstate"]
         if learn:
-            update_q(q, transition, alpha=alpha, gamma=gamma)
+            if previous_afterstate is not None:
+                target = afterstate_value(values, afterstate)
+                update_afterstate(
+                    values, previous_afterstate, target, alpha=alpha
+                )
+            if transition["done"] and outcome(afterstate) is None:
+                update_afterstate(
+                    values, afterstate, transition["reward"], alpha=alpha
+                )
         if record:
             trace.append(transition)
         if transition["done"]:
             return transition["reward"], trace
+        previous_afterstate = afterstate
         board = transition["next_board"]
 ```
 
-The final assignment advances the game to the next learner decision.
-The loop cannot run forever when both players make legal moves: every
-transition fills at least one square, and a terminal transition returns
-before another action is requested. Recording and learning are separate
-choices, so inspecting a game need not change the policy.
+After a nonterminal transition, the next board is the learner's turn.
+When that move creates a new afterstate, the loop updates the previous
+afterstate toward its value. If the opponent ends the game first, the
+observed outcome supplies the target. The loop uses the afterstate the
+learner actually reaches, including when it explores. Sutton and Barto
+skip the backup when the learner explores
+[@sutton2018reinforcement, sec. 1.5]. The recording flag lets us inspect
+a game without updating the table.
 
 ### Evaluating a Frozen Policy
 
@@ -484,14 +559,16 @@ branch is disabled. The underscore in `reward, _` discards the unused
 recording list; the reward determines which outcome count increases.
 
 ```{python}
-def evaluate(q, opponent, games, seed):
-    """Count outcomes in fresh games without updating q."""
+def evaluate(values, opponent, games, seed):
+    """Count outcomes in fresh games without updating values."""
     if games < 1:
         raise ValueError("games must be positive")
     rng = random.Random(seed)
     counts = {1: 0, 0: 0, -1: 0}
     for _ in range(games):
-        reward, _ = play_episode(q, opponent, rng, epsilon=0.0, learn=False)
+        reward, _ = play_episode(
+            values, opponent, rng, epsilon=0.0, learn=False
+        )
         counts[reward] += 1
     return {
         "games": games, "wins": counts[1], "draws": counts[0],
@@ -500,23 +577,85 @@ def evaluate(q, opponent, games, seed):
     }
 ```
 
-Before training, an empty table supplies the random-action baseline.
-Every player in this comparison moves first as crosses, so the baseline
-shares the same first-move role as the learner.
+### The Minimax Benchmark
+
+A win against the tactical rule shows that crosses can exploit a missed
+threat. To see whether crosses can hold a draw against optimal play, we
+need an opponent that evaluates the rest of the game. Minimax computes
+the outcome if both players choose their best moves. At each turn,
+crosses picks the largest value and noughts picks the smallest.
+
+The recursive function evaluates each legal move by calling itself on
+the resulting board with the other player to move. At a terminal board
+it returns the result immediately. The `cache` decorator saves results
+by board and player to move. Only the opponent uses this search. The
+learner still updates its table from sampled transitions and rewards.
 
 ```{python}
-baseline = evaluate({}, random_opponent, games=500, seed=2027)
-baseline
+from functools import cache
+
+@cache
+def perfect_value(board, mark):
+    """Return the optimal game outcome from crosses' perspective."""
+    result = outcome(board)
+    if result is not None:
+        return result
+    outcomes = [
+        perfect_value(place(board, action, mark), -mark)
+        for action in legal_actions(board)
+    ]
+    return max(outcomes) if mark == 1 else min(outcomes)
+```
+
+The opponent chooses a move whose searched value is smallest for crosses.
+If several moves give that same outcome, it samples from those tied
+moves. This lets the learner encounter different replies that all
+preserve the opponent's best possible outcome.
+
+```{python}
+def perfect_opponent(board, rng):
+    """Choose a game-theoretically optimal noughts reply."""
+    action_values = {
+        action: perfect_value(place(board, action, -1), 1)
+        for action in legal_actions(board)
+    }
+    best = min(action_values.values())
+    ties = [
+        action for action, value in action_values.items() if value == best
+    ]
+    return rng.choice(ties)
+```
+
+Under optimal play, neither player can force a win from the empty board.
+The exact value is a draw, so the learner's goal against this opponent is
+to avoid losing.
+
+```{python}
+perfect_value(EMPTY, 1)
 ```
 
 ### Training Schedule
 
-We train for 30,000 games against the same random opponent. The exploration
-probability decreases linearly from near one to 0.1 during the first
-18,000 games and remains at 0.1 afterward. The formula below uses 20,000
-as its denominator, so the floor is reached when
-$1-\text{episode}/20{,}000 = 0.1$. The learning rate remains 0.2 and the
-discount factor remains one.
+We use minimax both as the training opponent and as a benchmark for
+the frozen policy. Sutton and Barto's example uses an imperfect opponent
+and counts draws and losses equally when estimating the chance of winning.
+Here the reward distinguishes draws from losses, which lets crosses learn
+which moves preserve a draw against optimal play
+[@sutton2018reinforcement, sec. 1.5].
+
+The baseline uses an empty value table. All unseen nonterminal positions
+start at zero, so the baseline usually chooses among tied moves. It can
+still recognize an immediate win from the rules.
+
+```{python}
+baseline = evaluate({}, perfect_opponent, games=500, seed=2027)
+baseline
+```
+
+We train for 30,000 games against the same minimax opponent. The
+exploration probability decreases linearly from near one to 0.01 during
+the first 19,800 games and stays at 0.01 afterward. The learning rate is
+0.2; the discount factor is one because all intermediate rewards are zero.
 
 Training uses its own random generator with seed 2026. Every 2,500 training
 games, we evaluate the current table on 500 games using the separate
@@ -524,8 +663,13 @@ monitoring seed 2027. Resetting that evaluation seed makes the monitoring
 experiment reproducible and does not consume training randomness. The
 model settings and final training length are fixed in advance.
 
+Training samples games rather than enumerating every legal continuation.
+Some afterstates are visited repeatedly, while others may never be visited
+in this finite run. Exploration helps the learner encounter more choices,
+but 30,000 games do not guarantee complete coverage.
+
 ```{python}
-q = {}
+values = {}
 train_rng = random.Random(2026)
 n_train = 30_000
 check_every = 2500
@@ -545,13 +689,15 @@ evaluation games per checkpoint, respectively. The remainder test
 
 ```{python}
 for episode in range(1, n_train + 1):
-    epsilon = max(0.1, 1 - episode / 20_000)
+    epsilon = max(0.01, 1 - episode / 20_000)
     play_episode(
-        q, random_opponent, train_rng, epsilon=epsilon, learn=True,
-        alpha=0.2, gamma=1.0
+        values, perfect_opponent, train_rng, epsilon=epsilon, learn=True,
+        alpha=0.2
     )
     if episode % check_every == 0:
-        scores = evaluate(q, random_opponent, games=n_monitor, seed=2027)
+        scores = evaluate(
+            values, perfect_opponent, games=n_monitor, seed=2027
+        )
         scores["episodes"] = episode
         history.append(scores)
 ```
@@ -583,10 +729,10 @@ gg.options.figure_format = "svg"
 
 ```{python}
 #| label: fig-rl-learning-curves
-#| fig-alt: "Win, draw, and loss rates against random play at successive \
+#| fig-alt: "Win, draw, and loss rates against minimax at successive \
 #| training checkpoints, with separate panels for wins, draws, \
 #| and losses."
-#| fig-cap: "Frozen-policy evaluation against random play after successive amounts of training. Each checkpoint uses 500 evaluation games."
+#| fig-cap: "Frozen-policy evaluation against minimax after successive amounts of training. Each checkpoint uses 500 evaluation games."
 curve = learning_history.melt(
     id_vars=["episodes", "games"], value_vars=["wins", "draws", "losses"],
     var_name="outcome", value_name="count"
@@ -607,113 +753,52 @@ p = (
 p
 ```
 
-Against the random opponent, the win proportion rises and the loss
-proportion falls substantially in this run. The last monitoring checkpoint
+Against minimax, the loss proportion falls during training. The last
+monitoring checkpoint
 has `{python} int(last_scores["wins"])` wins and
 `{python} int(last_scores["draws"])` draws in
 `{python} int(last_scores["games"])` games. Small fluctuations between
 checkpoints are expected; an increasing win curve is not a guarantee of
 convergence or a proof about every reachable board.
 
-The table stores `{python} f"{len(q):,}"` visited state-action pairs across
-`{python} f"{len({board for board, action in q}):,}"` decision states.
-It does not combine rotated or reflected boards. Keeping a table
-is feasible for this small game, but the number of states grows rapidly
-in larger problems. Function approximation, including neural networks,
-can share information across states instead of storing every pair.
+The table stores `{python} f"{len(values):,}"` visited afterstates. It
+does not combine rotated or reflected boards. Keeping this table is
+feasible for tic-tac-toe, but the number of possible afterstates grows
+rapidly in larger problems. Function approximation, including neural
+networks, can share information across similar states.
 
 ```{python}
 {
-    "state_action_pairs": len(q),
-    "decision_states": len({board for board, action in q})
+    "visited_afterstates": len(values)
 }
 ```
 
-The classical convergence result for tabular Q-learning requires sufficient
-state-action exploration and appropriate learning-rate conditions. A finite
-run with a constant learning rate does not establish those asymptotic
-conditions. Here the evidence is the measured behavior of a fitted table
-in a controlled game [@watkins1992qlearning].
+Convergence results for tabular temporal-difference learning require a
+fixed environment, sufficient visits to relevant afterstates, and
+appropriate learning-rate conditions. This finite run uses a constant
+learning rate and does not establish those conditions
+[@sutton2018reinforcement].
 
-## Testing against a Stronger Opponent
+## Comparing Opponents
 
-Learning against random play answers a specific question: how well can
-crosses perform when noughts makes random legal replies? A stronger
-opponent changes the transition probabilities. We therefore evaluate the
-same frozen table against an opponent that searches the remaining game
-tree. This benchmark also checks whether a high win rate against random
-play hides avoidable losses against deliberate play.
-
-### An Exact-Search Benchmark
-
-For this small game, we can calculate the outcome under optimal play.
-The recursive function returns the result from crosses' perspective.
-At a crosses turn it takes the largest value among legal continuations;
-at a noughts turn it takes the smallest. A terminal board supplies its
-known outcome. The `cache` decorator saves previously computed board-turn
-values, avoiding repeated searches of the same continuation. This uses
-the same recursion and caching ideas as the Fibonacci examples in
-@sec-python. Multiplying a marker by $-1$ switches whose turn is searched.
-
-This is minimax search, a planning procedure using the known game rules.
-It is used only as a benchmark here. The Q-learning training loop did not
-call it or receive its chosen moves as labels.
-
-```{python}
-from functools import cache
-
-@cache
-def perfect_value(board, mark):
-    """Return the optimal game outcome from crosses' perspective."""
-    result = outcome(board)
-    if result is not None:
-        return result
-    values = []
-    for action in legal_actions(board):
-        next_board = place(board, action, mark)
-        value = perfect_value(next_board, -mark)
-        values.append(value)
-    if mark == 1:
-        return max(values)
-    return min(values)
-```
-
-Under optimal play from the empty board, the value is zero: either side
-can prevent a loss, resulting in a draw. This is a property of the searched
-game tree, rather than an inference from a finite batch of training games.
-
-```{python}
-perfect_value(EMPTY, 1)
-```
-
-The benchmark opponent plays noughts. It chooses a reply whose searched
-value is smallest for crosses, breaking ties randomly. Because every
-continuation is finite, the recursion stops without a depth cutoff.
-
-```{python}
-def perfect_opponent(board, rng):
-    """Choose a game-theoretically optimal noughts reply."""
-    values = {}
-    for action in legal_actions(board):
-        next_board = place(board, action, -1)
-        values[action] = perfect_value(next_board, 1)
-    best = min(values.values())
-    ties = [action for action, value in values.items() if value == best]
-    return rng.choice(ties)
-```
+Training and checkpoint evaluations use the same minimax opponent. The
+final evaluation also tests a fixed tactical opponent, which can miss
+longer-term threats. These comparisons show performance against two
+specified policies; they do not establish performance against every
+possible opponent.
 
 ### Final Evaluation
 
 We now use a fresh evaluation seed, 2028, and 2,000 games for each
 agent-opponent combination. The training table and all settings remain
-fixed. The random-action baseline is still an empty table interpreted by
-the same action-selection rule.
+fixed. The random-action baseline is an empty table interpreted by the
+same action-selection rule.
 
 ```{python}
 rows = []
-for agent, table in [("random", {}), ("learned", q)]:
+for agent, table in [("random", {}), ("learned", values)]:
     for opponent_name, opponent in [
-        ("random", random_opponent), ("minimax", perfect_opponent)
+        ("tactical", tactical_opponent), ("minimax", perfect_opponent)
     ]:
         scores = evaluate(table, opponent, games=2000, seed=2028)
         scores["agent"] = agent
@@ -732,25 +817,26 @@ results[["agent", "opponent", "games", "wins", "draws", "losses", "mean_reward"]
 
 The next two records isolate the learned policy's results for
 interpretation. Each filter selects one row, and `.iloc[0]` returns that
-row as a series. We also reuse the random-opponent record for the interval
+row as a series. We reuse the tactical-opponent record for the interval
 calculation below.
 
 ```{python}
-learned_random = results.loc[
-    (results["agent"] == "learned") & (results["opponent"] == "random")
+learned_tactical = results.loc[
+    (results["agent"] == "learned") & (results["opponent"] == "tactical")
 ].iloc[0]
 learned_minimax = results.loc[
     (results["agent"] == "learned") & (results["opponent"] == "minimax")
 ].iloc[0]
 ```
 
-The learned policy wins `{python} f"{learned_random['wins']:,}"` games
-and draws `{python} int(learned_random["draws"])` against random play,
-with `{python} int(learned_random["losses"])` observed losses. Against
+The learned policy wins `{python} f"{learned_tactical['wins']:,}"` games
+and draws `{python} int(learned_tactical["draws"])` against the tactical
+opponent, with `{python} int(learned_tactical["losses"])` observed losses.
+Against
 the search opponent, it draws
 `{python} f"{learned_minimax['draws']:,}"` of
 `{python} f"{learned_minimax['games']:,}"` games. Its mean rewards are
-`{python} f"{learned_random['mean_reward']:.3f}"` and
+`{python} f"{learned_tactical['mean_reward']:.3f}"` and
 `{python} f"{learned_minimax['mean_reward']:.3f}"`, respectively. A draw
 against perfect play is a successful defensive result, because crosses
 cannot force a win against that opponent from the empty board.
@@ -773,27 +859,27 @@ from the results table, so changing the experiment also changes its interval.
 from statsmodels.stats.proportion import proportion_confint
 
 loss_limits = proportion_confint(
-    learned_random["losses"], learned_random["games"],
+    learned_tactical["losses"], learned_tactical["games"],
     alpha=0.05, method="wilson"
 )
 pd.DataFrame({"lower": [loss_limits[0]], "upper": [loss_limits[1]]})
 ```
 
-With `{python} int(learned_random["losses"])` losses in
-`{python} f"{learned_random['games']:,}"` games, the upper endpoint is
+With `{python} int(learned_tactical["losses"])` losses in
+`{python} f"{learned_tactical['games']:,}"` games, the upper endpoint is
 about `{python} f"{loss_limits[1]:.4f}"`. Even a run with no observed
 losses does not establish that the underlying loss probability is zero.
 
 ## Inspecting a Learned Game
 
 A summary score does not show which decisions produced it. We record one
-game against random play using seed 2029. Recording saves each board,
+game against the tactical opponent using seed 2029. Recording saves each board,
 chosen action, reward, next board, and termination flag; it does not turn
 learning back on.
 
 ```{python}
 demo_return, trace = play_episode(
-    q, random_opponent, random.Random(2029), record=True
+    values, tactical_opponent, random.Random(2029), record=True
 )
 turns = pd.DataFrame(trace)
 turns["turn"] = range(1, len(turns) + 1)
@@ -825,34 +911,30 @@ fig.tight_layout()
 plt.show()
 ```
 
-The legal moves and game outcomes are computed by rules, while the action
-preferences come from the learned table. The distinction is visible in
-this position: the rules identify legal actions, and the table assigns
-estimated returns only to those actions.
+Legal moves and terminal outcomes come from the rules; learned preferences
+come from the afterstate table. The next cell compares the value of each
+legal move from this board.
 
 ```{python}
-values = q_values(q, win_board)
+candidate_values = afterstate_values(values, win_board)
 action_values = pd.DataFrame({
-    "action": list(values), "q_value": list(values.values())
+    "action": list(candidate_values),
+    "afterstate_value": list(candidate_values.values())
 })
 action_values
 ```
 
-Action `2` has the largest estimate, about
-`{python} f"{values[2]:.3f}"`, and completes the
-winning row shown in @fig-rl-board-rules. The estimate has not reached the
-known terminal return of one because the table has received only a finite
-number of incremental updates at this position. A zero entry can also
-reflect lack of experience rather than evidence that the action leads
-to a draw.
+Action `2` completes the winning row shown in @fig-rl-board-rules. Its
+value is one because the outcome is known from the rules. A nonterminal
+afterstate value, by contrast, is an estimate learned from experience.
 
 ### Playing against the Agent
 
 A human can take the noughts role by supplying a different opponent
 function. The console display uses the same square indices as the plot.
 These functions are defined during rendering; they request input only
-when `play_human(q)` is called in an interactive session after running the
-preceding code chunks.
+when `play_human(values)` is called in an interactive session after
+running the preceding code chunks.
 
 ```{python}
 def print_board(board):
@@ -866,8 +948,8 @@ def print_board(board):
 
 The human opponent is asked for a legal square after crosses has moved.
 It retries an invalid entry before returning a move to the game engine.
-The `rng` argument keeps the same interface as the other opponent
-functions, although this opponent obtains its action from the keyboard.
+The `rng` parameter keeps the same interface as the other opponent
+functions; the human chooses the move, so this function does not use it.
 The `try` block converts the entry to an integer. A `ValueError` triggers
 a new prompt for text such as `hello` or `²`; `continue` restarts the loop.
 A converted integer must still pass the legal-square check.
@@ -888,14 +970,14 @@ def human_opponent(board, rng):
 ```
 
 The wrapper plays one frozen-policy game and prints the final board and
-result. Human moves are outside the random-opponent training environment,
-so their outcomes should be interpreted in that context.
+result. Human choices can adapt to the learned policy, so this interactive
+game differs from evaluation against a fixed opponent.
 
 ```{python}
-def play_human(q, seed=2029):
+def play_human(values, seed=2029):
     """Play one game as noughts against the frozen learned policy."""
     reward, trace = play_episode(
-        q, human_opponent, random.Random(seed), learn=False, record=True
+        values, human_opponent, random.Random(seed), learn=False, record=True
     )
     print_board(trace[-1]["next_board"])
     print({1: "Crosses wins.", 0: "Draw.", -1: "You win."}[reward])
@@ -904,7 +986,7 @@ def play_human(q, seed=2029):
 To start a game in the interactive session, run:
 
 ```python
-play_human(q)
+play_human(values)
 ```
 
 ## Scope of the Example
@@ -937,14 +1019,13 @@ just new hyperparameter values.
 Trace the state, action, and reward sequence.
 
 a. Using `win_board`, list the legal actions and identify an action that
-   ends the game immediately. Report the next state, reward, and `done`.
-b. Construct a nonterminal crosses-turn board where a poor action allows
-   noughts to win on its reply. Use a specified legal opponent reply to
-   demonstrate why the update must wait for the complete transition.
-c. Starting from a zero entry, calculate two consecutive terminal updates
-   with reward one and learning rate 0.2. Check the values in Python.
-d. Explain how zero reward differs between an unfinished transition and a
-   terminal draw, and how the implementation handles that difference.
+   wins immediately. Report the resulting afterstate and its value.
+b. Trace the legal sequence in `demo_actions`. Report the afterstates and
+   noughts replies, then verify that its final afterstate is a win.
+c. Starting from zero, calculate the update for the afterstate before the
+   final win using learning rate 0.2. Check the value in Python.
+d. Explain how a learned value for a later afterstate can inform an earlier
+   one without storing a separate value for each action.
 :::
 
 ::: {#exr-rl-exploration}
@@ -956,7 +1037,7 @@ a. Compare the chapter's exploration schedule with a fixed epsilon of 0.1,
 b. Plot frozen-policy win, draw, and loss proportions against training
    games, using facets and comparable axes. Describe the variation across
    training runs.
-c. Evaluate the final tables using fresh games against both random and
+c. Evaluate the final tables using fresh games against tactical and
    minimax opponents. Report counts and average rewards, and distinguish
    evaluation-game uncertainty from training-run variation.
 d. Explain why training-game win proportions can differ from the
