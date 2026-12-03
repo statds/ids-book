@@ -228,9 +228,10 @@ If neither player has an immediate winning move, noughts checks the
 center, then the corners, and then the sides. The tactical rule looks one
 move ahead. We use it to show how a win can emerge over several turns.
 
-Each opponent function accepts a board and a random generator. The
-tactical rule always gives the same reply to the same board, so it leaves
-the generator unused.
+The game calls each opponent function with the current board and a random
+number generator, `rng`. Later, the minimax opponent uses `rng` to choose
+among equally good replies. The tactical opponent accepts the same
+argument and chooses its reply using the fixed rule above.
 
 ```{python}
 def tactical_opponent(board, rng=None):
