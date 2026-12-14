@@ -295,6 +295,24 @@ make it possible for another analyst to inspect and repeat the work
 [@wilson2017good].
 
 
+::: {.callout-note}
+## Try it: Reproduce an analysis after the source changes
+
+When a published dataset changes over time, keep the exact downloaded file
+alongside the query, retrieval time and time zone, and file checksum. A
+checksum lets another analyst check that they received the same bytes.
+
+Use the [NYC 311 snapshot replay](https://spreadsheettoapp.ai/case-studies/nyc-311-street-sign-report#november-source-snapshots)
+to compare archived responses from the same query. Download and extract the
+archive, then run `python3 check-snapshots.py` from the extracted directory.
+Use the output to check how many records each capture contains, how many
+record keys appear only in the first capture, and whether the count of
+Manhattan closures of requests opened before November changes. In
+`capture.json`, find the query and the checksums of the original responses.
+The replay uses consistent substitute keys and calendar dates.
+:::
+
+
 ## Rendering the Book {#sec-rendering-the-book}
 
 
